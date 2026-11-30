@@ -286,7 +286,15 @@ def load_files(paths: Sequence[str]) -> list[Document]:
             )
             print(textwrap.indent(str(exc), 4 * " "), file=sys.stderr)
             sys.exit(1)
-        except Exception:
+        except Exception as exc:
+            if type(exc) is RuntimeError:
+                # ymmsl raises a plain RuntimeError for some invalid input,
+                # including a malformed import statement that is missing a kind.
+                # Subclasses such as RecursionError and NotImplementedError are
+                # left to the handler below.
+                print(f"Error in configuration file '{path}':", file=sys.stderr)
+                print(textwrap.indent(str(exc), 4 * " "), file=sys.stderr)
+                sys.exit(1)
             # Any other error is not anticipated
             print(f"Error while loading configuration file '{path}':", file=sys.stderr)
             traceback.print_exc()

@@ -663,9 +663,6 @@ bool Instance::Impl::should_save_snapshot(double timestamp) {
     if (mpi_helper_.is_root()) {
         result = trigger_manager_->should_save_snapshot(timestamp);
     }
-    // TODO: why this barrier? we're not communicating here I think, unlike in the final
-    // version below...
-    mpi_helper_.barrier();
     mpi_helper_.bcast_should_save(result);
     api_guard_->should_save_snapshot_done(result);
     return result;

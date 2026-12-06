@@ -270,6 +270,13 @@ checkpoints:
         pytest.param(
             {
                 "macro": ("python", macro),
+                "micro": ("mpipython", "mpi_snapshot_micro_test.py", "2"),
+            },
+            marks=[],
+        ),
+        pytest.param(
+            {
+                "macro": ("python", macro),
                 "micro": ("cpp", "mpi_snapshot_micro_test", "2"),
             },
             marks=[skip_if_python_only, skip_if_no_mpi_cpp],

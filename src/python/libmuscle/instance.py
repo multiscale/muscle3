@@ -4,7 +4,7 @@ import sys
 import threading
 from copy import copy
 from enum import Flag, auto
-from typing import Literal, cast, overload
+from typing import Any, Literal, cast, overload
 
 from ymmsl.v0_2 import Identifier, Operator, Port, Reference, Settings, SettingValue
 
@@ -15,6 +15,7 @@ from libmuscle.communicator_state import CommunicatorState
 from libmuscle.logging import LogLevel
 from libmuscle.logging_handler import MuscleManagerHandler
 from libmuscle.mmp_client import MMPClient
+from libmuscle.mpi_helper import MPIHelper
 from libmuscle.port_manager import PortManager
 from libmuscle.profiler import Profiler
 from libmuscle.profiling import ProfileEvent, ProfileEventType, ProfileTimestamp
@@ -110,8 +111,21 @@ class Instance:
         self,
         ports: dict[Operator, list[str]] | None = None,
         flags: InstanceFlags = _NO_INSTANCE_FLAGS,
+        communicator: Any = None,
+        root: int | None = None,
+        *,
+        mpi: bool = False,
     ) -> None:
         """Create an Instance.
+
+        If you are using MPI, then you need to pass `mpi=True` to enable MPI support.
+        With `mpi=False` (the default), MPI support will be disabled. If `mpi=True`,
+        then `mpi4py` must be installed and used. Alternatively, passing a communicator
+        and/or root process will automatically enable MPI.
+
+        For MPI-based components, creating an Instance is a collective operation, so it
+        must be done in all processes simultaneously, with the same communicator and the
+        same root.
 
         Args:
             ports: A list of port names for each
@@ -119,11 +133,11 @@ class Instance:
             flags: Indicate properties for this instance. See
                 :py:class:`InstanceFlags` for a detailed description of possible
                 flags.
+            communicator: An mpi4py MPI communicator containing all processes in this
+                instance (MPI only). Defaults to mpi4py.MPI.COMM_WORLD.
+            root: The designated root process (MPI only).
+            mpi: Whether to enable MPI support.
         """
-        self.__is_shut_down = False
-
-        self._flags = InstanceFlags(flags)
-
         # Note that these are accessed by Muscle3, but otherwise private.
         self._name, self._index = self.__make_full_name()
         """Name and index of this instance."""
@@ -131,46 +145,8 @@ class Instance:
         self._instance_id = self._name + self._index
         """Full id of this instance."""
 
-        mmp_location = self.__extract_manager_location()
-        self.__manager = MMPClient(self._instance_id, mmp_location)
-        """Client object for talking to the manager."""
-
-        self.__set_up_logging()
-
-        self._api_guard = APIGuard(InstanceFlags.USES_CHECKPOINT_API in self._flags)
-        """Checks that the user uses the API correctly."""
-
-        self._profiler = Profiler(self.__manager)
-        """Profiler for this instance."""
-
-        self._port_manager = PortManager(self._index, ports)
-        """PortManager for this instance."""
-
-        self._communicator = Communicator(
-            self._name, self._index, self._port_manager, self._profiler, self.__manager
-        )
-        """Communicator for this instance."""
-
-        self._communicator_state: CommunicatorState | None = None
-        """Stored communicator state for final snapshots.
-
-        This allows us to store (and later restore) the communicator state before
-        pre-receiving messages.
-        """
-
-        self._declared_ports = ports
-        """Declared ports for this instance."""
-
-        self._settings_manager = SettingsManager()
-        """Settings for this instance."""
-
-        self._snapshot_manager = SnapshotManager(
-            self._instance_id, self.__manager, self._communicator
-        )
-        """Resumes, loads and saves snapshots."""
-
-        self._trigger_manager = TriggerManager()
-        """Keeps track of checkpoints and triggers snapshots."""
+        self._mpi_helper = MPIHelper(mpi, communicator, root)
+        """Helper object for MPI support."""
 
         self._first_run = True
         """Whether this is the first iteration of the reuse loop"""
@@ -193,23 +169,90 @@ class Instance:
         self._f_init_cache: FInitCacheType = {}
         """Stores pre-received messages for f_init ports"""
 
-        self._register()
-        try:
-            self._connect()
-        except Exception:
-            # Clean up when we cannot connect to our peers. This could happen when peers
-            # are not started (in time) in a pytest context, but we still want to run
-            # more test cases without threads lingering around.
-            self.__shutdown()
-            raise
-        # Note: self._setup_checkpointing() needs to have the ports initialized
-        # so it comes after self._connect()
-        self._setup_checkpointing()
-        # profiling and logging need settings, so come after register_()
+        self.__is_shut_down = False
+        """Whether we have shut down"""
+
+        self._flags = InstanceFlags(flags)
+
+        self._api_guard = APIGuard(
+            InstanceFlags.USES_CHECKPOINT_API in self._flags, self._mpi_helper.is_root()
+        )
+        """Checks that the user uses the API correctly."""
+
+        self._settings_manager = SettingsManager()
+        """Settings for this instance."""
+
+        error = None
+        if self._mpi_helper.is_root():
+            mmp_location = self.__extract_manager_location()
+            self.__manager = MMPClient(self._instance_id, mmp_location)
+            """Client object for talking to the manager."""
+
+            self.__set_up_logging()
+
+            self._profiler = Profiler(self.__manager)
+            """Profiler for this instance."""
+
+            self._port_manager = PortManager(self._index, ports)
+            """PortManager for this instance."""
+
+            self._communicator = Communicator(
+                self._name,
+                self._index,
+                self._port_manager,
+                self._profiler,
+                self.__manager,
+            )
+            """Communicator for this instance."""
+
+            self._communicator_state: CommunicatorState | None = None
+            """Stored communicator state for final snapshots.
+
+            This allows us to store (and later restore) the communicator state before
+            pre-receiving messages.
+            """
+
+            self._declared_ports = ports
+            """Declared ports for this instance."""
+
+            self._snapshot_manager = SnapshotManager(
+                self._instance_id, self.__manager, self._communicator
+            )
+            """Resumes, loads and saves snapshots."""
+
+            self._trigger_manager = TriggerManager()
+            """Keeps track of checkpoints and triggers snapshots."""
+
+            self._register()
+
+            try:
+                self._connect()
+            except Exception as e:
+                # This can happen when peers are not started in time in a pytest
+                # context. In that case we still want to run more test cases without
+                # threads lingering around, so we need to clean up (see below).
+                error = e
+
+            if not error:
+                # Note: self._setup_checkpointing() needs to have the ports initialized
+                # so it comes after self._connect()
+                self._setup_checkpointing()
+                # profiling needs settings, so comes after register_()
+                self._setup_profiling()
+                self._setup_receive_timeout()
+
+        # logging needs settings, so comes after register_()
         self._set_local_log_level()
         self._set_remote_log_level()
-        self._setup_profiling()
-        self._setup_receive_timeout()
+
+        error = self._mpi_helper.bcast_error(error)
+        if error:
+            self.__shutdown()
+            raise error
+
+        self._settings_manager.base = self._mpi_helper.bcast_settings(
+            self._settings_manager.base
+        )
 
     def reuse_instance(self) -> bool:
         """Decide whether to run this instance again.
@@ -234,6 +277,10 @@ class Instance:
         i.e. before the F_INIT operator, and its return value should
         decide whether to enter that loop again.
 
+        MPI-based components must execute the reuse loop in each process in
+        parallel, and call this function at the top of the reuse loop in each
+        process.
+
         Raises:
             RuntimeError:
                 When implementing the checkpointing API, but libmuscle detected
@@ -247,45 +294,74 @@ class Instance:
         """
         self._api_guard.verify_reuse_instance()
 
-        if self._first_run and self._snapshot_manager.resuming_from_intermediate():
-            self._do_resume = True
-            self._do_init = False
-            do_reuse = True
-        else:
-            if self._first_run and self._snapshot_manager.resuming_from_final():
-                self._do_resume = True
-                self._do_init = True
-                self._first_run = False
-                do_implicit_checkpoint = False
-            else:
-                self._do_resume = False
-                self._do_init = True
-                do_implicit_checkpoint = (
-                    not self._first_run
-                    and InstanceFlags.USES_CHECKPOINT_API not in self._flags
-                    and (
-                        InstanceFlags.STATE_NOT_REQUIRED_FOR_NEXT_USE in self._flags
-                        or InstanceFlags.KEEPS_NO_STATE_FOR_NEXT_USE in self._flags
-                    )
-                )
-
-            if self._do_reuse is not None:
-                # thank you, should_save_final_snapshot, for running this already
-                do_reuse = self._do_reuse
-                self._do_reuse = None
-            else:
-                has_messages = self._pre_receive()
-                # Without F_INIT ports there is nothing to wait for, so run once.
-                do_reuse = has_messages or (
-                    self._first_run and not self._port_manager.has_f_init_connections()
-                )
-
-            if do_implicit_checkpoint:
-                if self._trigger_manager.should_save_final_snapshot(
-                    do_reuse, self.__f_init_max_timestamp
+        error = None
+        do_reuse = None  # never used, but we need it to exist later
+        if self._mpi_helper.is_root():
+            try:
+                if (
+                    self._first_run
+                    and self._snapshot_manager.resuming_from_intermediate()
                 ):
-                    # store a None instead of a Message
-                    self._save_snapshot(None, True, self.__f_init_max_timestamp)
+                    self._do_resume = True
+                    self._do_init = False
+                    do_reuse = True
+                else:
+                    if self._first_run and self._snapshot_manager.resuming_from_final():
+                        self._do_resume = True
+                        self._do_init = True
+                        self._first_run = False
+                        do_implicit_checkpoint = False
+                    else:
+                        self._do_resume = False
+                        self._do_init = True
+                        do_implicit_checkpoint = (
+                            not self._first_run
+                            and InstanceFlags.USES_CHECKPOINT_API not in self._flags
+                            and (
+                                InstanceFlags.STATE_NOT_REQUIRED_FOR_NEXT_USE
+                                in self._flags
+                                or InstanceFlags.KEEPS_NO_STATE_FOR_NEXT_USE
+                                in self._flags
+                            )
+                        )
+
+                    if self._do_reuse is not None:
+                        # thank you, should_save_final_snapshot, for running this
+                        # already
+                        do_reuse = self._do_reuse
+                        self._do_reuse = None
+                    else:
+                        has_messages = self._pre_receive()
+                        # Without F_INIT ports there is nothing to wait for, so run
+                        # once.
+                        do_reuse = has_messages or (
+                            self._first_run
+                            and not self._port_manager.has_f_init_connections()
+                        )
+
+                    if do_implicit_checkpoint:
+                        if self._trigger_manager.should_save_final_snapshot(
+                            do_reuse, self.__f_init_max_timestamp
+                        ):
+                            # store a None instead of a Message
+                            self._save_snapshot(None, True, self.__f_init_max_timestamp)
+            except Exception as e:
+                error = e
+
+        self._mpi_helper.barrier()
+
+        error = self._mpi_helper.bcast_error(error)
+        if error is not None:
+            raise error
+
+        do_reuse, self._do_resume, self._do_init = self._mpi_helper.bcast_reuse_state(
+            do_reuse, self._do_resume, self._do_init
+        )
+        assert do_reuse is not None
+
+        self._settings_manager.overlay = self._mpi_helper.bcast_settings(
+            self._settings_manager.overlay
+        )
 
         self._communicator_state = None
         self._first_run = False
@@ -310,6 +386,10 @@ class Instance:
         sit around waiting forever for a message that this instance was
         supposed to send.
 
+        MPI-based implementations should call this function in all processes,
+        but calling it only in the root process (as passed to the constructor)
+        will work.
+
         Args:
             message: An error message describing the problem.
         """
@@ -319,6 +399,9 @@ class Instance:
         """list settings by name.
 
         This function returns a list of names of the available settings.
+
+        MPI-based components may call this function at any time within the
+        reuse loop, in any or all processes, simultaneously or not.
 
         Return:
             A list of setting names.
@@ -382,6 +465,9 @@ class Instance:
     ) -> SettingValue:
         """Returns the value of a model setting.
 
+        MPI-based components may call this function at any time within the
+        reuse loop, in any or all processes, simultaneously or not.
+
         Args:
             name: The name of the setting, without any instance
                     prefix.
@@ -420,15 +506,24 @@ class Instance:
         difference is that the port names never have `[]` at the end,
         even if the port is a vector port.
 
+        MPI-based components may call this function only in the root process.
+
         Returns:
             A dictionary, indexed by :external:py:class:`~ymmsl.Operator`,
             containing lists of port names. Operators with no associated ports
             are not included.
         """
-        return self._port_manager.list_ports()
+        if self._mpi_helper.is_root():
+            return self._port_manager.list_ports()
+        else:
+            raise RuntimeError(
+                "list_ports can only be called from the MPI root process"
+            )
 
     def is_connected(self, port: str) -> bool:
         """Returns whether the given port is connected.
+
+        MPI-based components may call this function only in the root process.
 
         Args:
             port: The name of the port to inspect.
@@ -437,7 +532,12 @@ class Instance:
             True if there is a conduit attached to this port, False
             if not.
         """
-        return self._port_manager.get_port(port).is_connected()
+        if self._mpi_helper.is_root():
+            return self._port_manager.get_port(port).is_connected()
+        else:
+            raise RuntimeError(
+                "is_connected can only be called from the MPI root process"
+            )
 
     def is_vector_port(self, port: str) -> bool:
         """Returns whether a port is a vector or scalar port
@@ -451,10 +551,17 @@ class Instance:
         This function returns True if the given port is a vector
         port, and False if it is a scalar port.
 
+        MPI-based components may call this function only in the root process.
+
         Args:
             port: The port to check this property of.
         """
-        return self._port_manager.get_port(port).is_vector()
+        if self._mpi_helper.is_root():
+            return self._port_manager.get_port(port).is_vector()
+        else:
+            raise RuntimeError(
+                "is_vector_port can only be called from the MPI root process"
+            )
 
     def is_resizable(self, port: str) -> bool:
         """Returns whether the given port is resizable.
@@ -462,16 +569,25 @@ class Instance:
         Scalar ports are never resizable. Whether a vector port is
         resizable depends on what it is connected to.
 
+        MPI-based components may call this function only in the root process.
+
         Args:
             port: Name of the port to inspect.
 
         Returns:
             True if the port can be resized.
         """
-        return self._port_manager.get_port(port).is_resizable()
+        if self._mpi_helper.is_root():
+            return self._port_manager.get_port(port).is_resizable()
+        else:
+            raise RuntimeError(
+                "is_resizable can only be called from the MPI root process"
+            )
 
     def get_port_length(self, port: str) -> int:
         """Returns the current length of the port.
+
+        MPI-based components may call this function only in the root process.
 
         Args:
             port: The name of the port to measure.
@@ -479,7 +595,12 @@ class Instance:
         Raises:
             RuntimeError: If this is a scalar port.
         """
-        return self._port_manager.get_port(port).get_length()
+        if self._mpi_helper.is_root():
+            return self._port_manager.get_port(port).get_length()
+        else:
+            raise RuntimeError(
+                "get_port_length can only be called from the MPI root process"
+            )
 
     def set_port_length(self, port: str, length: int) -> None:
         """Resizes the port to the given length.
@@ -488,6 +609,8 @@ class Instance:
         :meth:`is_resizable()` first; whether it is depends on how this
         component is wired up, so you should check.
 
+        MPI-based components may call this function only in the root process.
+
         Args:
             port: Name of the port to resize.
             length: The new length.
@@ -495,7 +618,12 @@ class Instance:
         Raises:
             RuntimeError: If the port is not resizable.
         """
-        self._port_manager.get_port(port).set_length(length)
+        if self._mpi_helper.is_root():
+            self._port_manager.get_port(port).set_length(length)
+        else:
+            raise RuntimeError(
+                "set_port_length can only be called from the MPI root process"
+            )
 
     def send(self, port_name: str, message: Message, slot: int | None = None) -> None:
         """Send a message to the outside world.
@@ -503,17 +631,30 @@ class Instance:
         Sending is non-blocking, a copy of the message will be made
         and stored in memory until the receiver is ready to receive it.
 
+        MPI-based components may call this function either in all processes, or
+        only in the root process. In both cases, the message given by the root
+        process will be sent, the others ignored. You may want to do a gather
+        operation first to collect all the information that is to be sent in
+        the root process.
+
         Args:
             port_name: The port on which this message is to be sent.
             message: The message to be sent.
             slot: The slot to send the message on, if any.
         """
-        self.__check_port(port_name, slot, True)
-        if message.settings is None:
-            message = copy(message)
-            message.settings = self._settings_manager.overlay
+        # This may be called either on all ranks or only on the root, so we don't catch
+        # and broadcast errors. If there's a problem, we'll throw in the root process
+        # only and then either the user catches it, or more likely the program crashes
+        # and mpirun cleans up the other ranks.
 
-        self._communicator.send_message(port_name, message, slot)
+        if self._mpi_helper.is_root():
+            self.__check_port(port_name, slot, True)
+            if message.settings is None:
+                message = copy(message)
+                message.settings = self._settings_manager.overlay
+                self._communicator.send_message(port_name, message, slot)
+            else:
+                self._communicator.send_message(port_name, message, slot)
 
     def receive(
         self,
@@ -532,6 +673,12 @@ class Instance:
         If you didn't specify a default value (e.g. because there is no
         reasonable default, you really need the outside input) and the
         port is not connected, you'll get a RuntimeError.
+
+        MPI-based components must call this function in all processes
+        simultaneously. The received message will be returned in the root
+        process, all other processes will receive a dummy message. It is
+        therefore up to the model code to scatter or broadcast the received
+        message to the non-root processes, if necessary.
 
         Args:
             port_name: The endpoint on which a message is to be
@@ -572,6 +719,12 @@ class Instance:
         reasonable default, and you really need the outside input) and
         the port is not connected, then you'll get a RuntimeError.
 
+        MPI-based components must call this function in all processes
+        simultaneously. The received message will be returned in the root
+        process, all other processes will receive a dummy message. It is
+        therefore up to the model code to scatter or broadcast the received
+        message to the non-root processes, if necessary.
+
         Args:
             port_name: The endpoint on which a message is to be
                     received.
@@ -601,6 +754,8 @@ class Instance:
         snapshot, the submodel must load its state from the snapshot as returned
         by :meth:`load_snapshot`.
 
+        MPI-based components must  call this function in all processes simultaneously.
+
         Returns:
             True iff the submodel must resume from a snapshot.
         """
@@ -617,6 +772,8 @@ class Instance:
         execute the F_INIT phase of the submodel execution loop. Use this method
         before attempting to receive data on F_INIT ports.
 
+        MPI-based components must call this function in all processes simultaneously.
+
         Returns:
             True if the submodel must execute the F_INIT step, False otherwise.
         """
@@ -628,6 +785,10 @@ class Instance:
         """Load a snapshot.
 
         Must only be called when :meth:`resuming` returns True.
+
+        MPI-based components may only call this from the root process. After
+        getting the data, you will want to scatter or broadcast it to the other
+        processes, if necessary.
 
         Returns:
             Message object containing the state as saved in a previous run
@@ -655,6 +816,8 @@ class Instance:
         See also :meth:`should_save_final_snapshot` for the variant that must be
         called at the end of the reuse loop.
 
+        MPI-based components must call this function in all processes simultaneously.
+
         Args:
             timestamp: current timestamp of the submodel.
 
@@ -663,7 +826,10 @@ class Instance:
             checkpoint rules provided in the ymmsl configuration.
         """
         self._api_guard.verify_should_save_snapshot()
-        result = self._trigger_manager.should_save_snapshot(timestamp)
+        result = False
+        if self._mpi_helper.is_root():
+            result = self._trigger_manager.should_save_snapshot(timestamp)
+        result = self._mpi_helper.bcast_should_save(result)
         self._api_guard.should_save_snapshot_done(result)
         return result
 
@@ -678,6 +844,10 @@ class Instance:
 
         See also :meth:`save_final_snapshot` for the variant that must be called
         at the end of the reuse loop.
+
+        MPI-based components may call this function only from the root process.
+        You will want to gather the necessary data from the other processes
+        first.
 
         Args:
             message: Message object that is saved as snapshot. The message
@@ -705,6 +875,8 @@ class Instance:
         See also :meth:`should_save_snapshot` for the variant that may be called
         inside of a time-integration loop of the submodel.
 
+        MPI-based components must call this function in all processes simultaneously.
+
         .. note::
             This method will block until it can determine whether a final
             snapshot should be taken, because it must determine if this
@@ -716,11 +888,15 @@ class Instance:
         """
         self._api_guard.verify_should_save_final_snapshot()
 
-        self._do_reuse = self._pre_receive()
-        result = self._trigger_manager.should_save_final_snapshot(
-            self._do_reuse, self.__f_init_max_timestamp
-        )
+        result = False
+        if self._mpi_helper.is_root():
+            self._do_reuse = self._pre_receive()
+            result = self._trigger_manager.should_save_final_snapshot(
+                self._do_reuse, self.__f_init_max_timestamp
+            )
 
+        self._mpi_helper.barrier()
+        result = self._mpi_helper.bcast_should_save(result)
         self._api_guard.should_save_final_snapshot_done(result)
         return result
 
@@ -733,6 +909,10 @@ class Instance:
 
         See also :meth:`save_snapshot` for the variant that may be called after
         each S Operator of the submodel.
+
+        MPI-based components may call this function only from the root process.
+        You will want to gather the necessary data from the other processes
+        first.
 
         Args:
             message: Message object that is saved as snapshot. The data
@@ -752,6 +932,7 @@ class Instance:
 
     def _register(self) -> None:
         """Register this instance with the manager."""
+        self._mpi_helper.assert_is_root()
         register_event = ProfileEvent(ProfileEventType.REGISTER, ProfileTimestamp())
         locations = self._communicator.get_locations()
         port_list = self.__list_declared_ports()
@@ -761,6 +942,7 @@ class Instance:
 
     def _connect(self) -> None:
         """Connect this instance to the given peers / conduits."""
+        self._mpi_helper.assert_is_root()
         connect_event = ProfileEvent(ProfileEventType.CONNECT, ProfileTimestamp())
 
         peer_info = self.__manager.request_peers()
@@ -774,6 +956,7 @@ class Instance:
 
     def _deregister(self) -> None:
         """Deregister this instance from the manager."""
+        self._mpi_helper.assert_is_root()
         # Make sure we record this even if profiling is disabled, so
         # that we always have register, connect and deregister at
         # least.
@@ -796,6 +979,7 @@ class Instance:
 
     def _setup_checkpointing(self) -> None:
         """Setup checkpointing."""
+        self._mpi_helper.assert_is_root()
         checkpoint_info = self.__manager.get_checkpoint_info()
 
         elapsed_time, checkpoints = checkpoint_info[0:2]
@@ -846,10 +1030,16 @@ class Instance:
         return os.environ.get("MUSCLE_MANAGER", "tcp:localhost:9000")
 
     def __set_up_logging(self) -> None:
-        """Adds logging handlers for one or more instances."""
-        id_str = str(self._instance_id)
+        """Adds logging handlers for one or more instances.
 
+        It also attaches a FileHandler which outputs to a local file named
+        after the instance. This name can be overridden by the
+        --muscle-log-file command line option.
+        """
+        self._mpi_helper.assert_is_root()
+        id_str = str(self._instance_id)
         logfile = extract_log_file_location(f"muscle3.{id_str}.log")
+
         if logfile is not None:
             local_handler = logging.FileHandler(str(logfile), mode="w")
             formatter = logging.Formatter(
@@ -859,14 +1049,14 @@ class Instance:
             logging.getLogger("libmuscle").addHandler(local_handler)
             logging.getLogger("ymmsl").addHandler(local_handler)
 
-        if self.__manager is not None:
-            self._mmp_handler = MuscleManagerHandler(
-                id_str, logging.WARNING, self.__manager
-            )
-            logging.getLogger().addHandler(self._mmp_handler)
+        self._mmp_handler = MuscleManagerHandler(
+            id_str, logging.WARNING, self.__manager
+        )
+        logging.getLogger().addHandler(self._mmp_handler)
 
     def _setup_profiling(self) -> None:
         """Configures profiler with settings from settings."""
+        self._mpi_helper.assert_is_root()
         try:
             profile_level_str = self.get_setting("muscle_profile_level", "str")
         except KeyError:
@@ -884,6 +1074,7 @@ class Instance:
 
     def _setup_receive_timeout(self) -> None:
         """Configures receive timeout with settings from settings."""
+        self._mpi_helper.assert_is_root()
         try:
             timeout = self.get_setting("muscle_deadlock_receive_timeout", "float")
             if 0 <= timeout < 0.1:
@@ -915,6 +1106,7 @@ class Instance:
                 one
             f_init_max_timestamp: Timestamp for final snapshots
         """
+        self._mpi_helper.assert_is_root()
         if final:
             assert self._communicator_state is not None
             communicator_state = self._communicator_state
@@ -947,55 +1139,64 @@ class Instance:
         This implements receive and receive_with_settings, see the
         description of those.
         """
-        self.__check_port(port_name, slot, False, True)
-
-        err_msg: str | None = None
-        port = self._port_manager.get_port(port_name)
-        if not port.is_connected():
-            if default is not None:
-                _logger.debug(
-                    "No message received on port %s as it is not connected", port_name
-                )
-                return default
-            else:
-                err_msg = (
-                    f'Tried to receive on port "{port_name}", which is disconnected,'
-                    " and no default value was given. Either specify a default, or"
-                    " connect a sending component to this port."
-                )
-        elif port.operator is Operator.F_INIT:
-            if (port_name, slot) in self._f_init_cache:
-                msg = self._f_init_cache[(port_name, slot)]
-                del self._f_init_cache[(port_name, slot)]
-                if with_settings and msg.settings is None:
-                    err_msg = (
-                        "If you use receive_with_settings() on an F_INIT port, then you"
-                        " have to set the flag 'InstanceFlag.DONT_APPLY_OVERLAY' when"
-                        " creating the Instance, otherwise the settings will already"
-                        " have been applied by MUSCLE."
-                    )
-            else:
-                err_msg = (
-                    f'Tried to receive twice on the same port "{port_name}", that\'s'
-                    " not possible. Did you forget to call reuse_instance() in your"
-                    " reuse loop?"
-                )
-
-        else:
+        result = Message(-1.0, data=None)
+        error: Exception | None = None
+        if self._mpi_helper.is_root():
             try:
-                msg = self._communicator.receive_s_message(port_name, slot)
-                if not with_settings:
-                    self.__check_compatibility(port_name, msg.settings)
-                    msg.settings = None
-            except PortClosed:
-                err_msg = (
-                    f"Port {port_name} was closed while trying to"
-                    " receive on it, did the peer crash?"
-                )
-        if err_msg is not None:
-            self.__shutdown(err_msg)
-            raise RuntimeError(err_msg)
-        return msg
+                self.__check_port(port_name, slot, False, True)
+
+                port = self._port_manager.get_port(port_name)
+                if not port.is_connected():
+                    if default is not None:
+                        _logger.debug(
+                            "No message received on port %s as it is not connected",
+                            port_name,
+                        )
+                        result = default
+                    else:
+                        error = RuntimeError(
+                            f'Tried to receive on port "{port_name}", which is'
+                            " disconnected, and no default value was given. Either"
+                            " specify a default, or connect a sending component to this"
+                            " port."
+                        )
+                elif port.operator is Operator.F_INIT:
+                    if (port_name, slot) in self._f_init_cache:
+                        result = self._f_init_cache[(port_name, slot)]
+                        del self._f_init_cache[(port_name, slot)]
+                        if with_settings and result.settings is None:
+                            error = RuntimeError(
+                                "If you use receive_with_settings() on an F_INIT port,"
+                                " then you have to set the flag"
+                                " 'InstanceFlag.DONT_APPLY_OVERLAY' when creating the"
+                                " Instance, otherwise the settings will already have"
+                                " been applied by MUSCLE."
+                            )
+                    else:
+                        error = RuntimeError(
+                            f'Tried to receive twice on the same port "{port_name}",'
+                            " that's' not possible. Did you forget to call"
+                            " reuse_instance() in your reuse loop?"
+                        )
+
+                else:
+                    try:
+                        result = self._communicator.receive_s_message(port_name, slot)
+                        if not with_settings:
+                            self.__check_compatibility(port_name, result.settings)
+                            result.settings = None
+                    except PortClosed:
+                        error = RuntimeError(
+                            f"Port {port_name} was closed while trying to"
+                            " receive on it, did the peer crash?"
+                        )
+            except Exception as e:
+                error = e
+
+        self._mpi_helper.barrier()
+        self._shutdown_and_throw_if_error(error)
+
+        return result
 
     def __make_full_name(self) -> tuple[Reference, list[int]]:
         """Returns instance name and index.
@@ -1051,6 +1252,8 @@ class Instance:
         This returns a list of ymmsl.Port objects, which have only the
         name and the operator, not libmuscle.Port, which has more.
         """
+        self._mpi_helper.assert_is_root()
+
         result = list()
         if self._declared_ports is not None:
             for operator, port_names in self._declared_ports.items():
@@ -1067,6 +1270,8 @@ class Instance:
         is_send: bool,
         allow_slot_out_of_range: bool = False,
     ) -> None:
+        self._mpi_helper.assert_is_root()
+
         if not self._port_manager.port_exists(port_name):
             err_msg = (
                 f'Port "{port_name}" does not exist on "{self._name}". Please'
@@ -1121,6 +1326,8 @@ class Instance:
         Returns:
             True if new F_INIT messages were received.
         """
+        self._mpi_helper.assert_is_root()
+
         self._communicator_state = self._communicator.get_state()
         sw_event = ProfileEvent(ProfileEventType.SHUTDOWN_WAIT, ProfileTimestamp())
 
@@ -1151,6 +1358,8 @@ class Instance:
 
     def __handle_receive_settings(self) -> None:
         """Handle received settings on pre-received muscle_settings_in."""
+        self._mpi_helper.assert_is_root()
+
         message = self._f_init_cache.pop(("muscle_settings_in", None))
         if not isinstance(message.data, Settings):
             err_msg = (
@@ -1205,10 +1414,6 @@ class Instance:
 
         This sets the local log level for libmuscle and ymmsl, from the
         muscle_local_log_level setting.
-
-        It also attaches a FileHandler which outputs to a local file named
-        after the instance. This name can be overridden by the
-        --muscle-log-file command line option.
         """
         try:
             log_level_str = self.get_setting("muscle_local_log_level", "str")
@@ -1236,6 +1441,8 @@ class Instance:
         Args:
             message: The message to apply the overlay from.
         """
+        self._mpi_helper.assert_is_root()
+
         if len(self._settings_manager.overlay) == 0:
             if message.settings is not None:
                 self._settings_manager.overlay = message.settings
@@ -1248,6 +1455,8 @@ class Instance:
                     received.
             overlay: The received overlay.
         """
+        self._mpi_helper.assert_is_root()
+
         if overlay is None:
             return
         if self._settings_manager.overlay != overlay:
@@ -1267,9 +1476,19 @@ class Instance:
         peers that we're shutting down, and deregisters from the manager.
         """
         if not self.__is_shut_down:
-            if message is not None:
-                _logger.critical(message)
-            self._communicator.shutdown()
-            self._deregister()
-            self.__manager.close()
+            if self._mpi_helper.is_root():
+                if message is not None:
+                    _logger.critical(message)
+                self._communicator.shutdown()
+                self._deregister()
+                self.__manager.close()
+
+            self._mpi_helper.shutdown()
             self.__is_shut_down = True
+
+    def _shutdown_and_throw_if_error(self, error: Exception | None) -> None:
+        """Shut down and raise the error, if not None."""
+        self._mpi_helper.bcast_error(error)
+        if error is not None:
+            self.__shutdown(str(error))
+            raise error

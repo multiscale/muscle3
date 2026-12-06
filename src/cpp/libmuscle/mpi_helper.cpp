@@ -1,5 +1,6 @@
 #include <libmuscle/mpi_helper.hpp>
 
+#include <cassert>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -96,6 +97,15 @@ bool MPIHelper::is_root() const {
     return rank == root_;
 #else
     return true;
+#endif
+}
+
+
+void MPIHelper::assert_is_root() const {
+#ifdef MUSCLE_ENABLE_MPI
+    int rank;
+    MPI_Comm_rank(comm_, &rank);
+    assert(rank == root_);
 #endif
 }
 

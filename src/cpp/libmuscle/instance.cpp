@@ -436,6 +436,7 @@ void Instance::Impl::send(
 /* Register this instance with the manager.
  */
 void Instance::Impl::register_() {
+    mpi_helper_.assert_is_root();
     ProfileEvent register_event(ProfileEventType::register_, ProfileTimestamp());
     auto locations = communicator_->get_locations();
     auto port_list = list_declared_ports_();
@@ -447,6 +448,7 @@ void Instance::Impl::register_() {
 /* Connect this instance to the given peers / conduits.
  */
 void Instance::Impl::connect_() {
+    mpi_helper_.assert_is_root();
     ProfileEvent connect_event(ProfileEventType::connect, ProfileTimestamp());
 
     auto peer_info = manager_->request_peers();
@@ -462,6 +464,7 @@ void Instance::Impl::connect_() {
 /* Deregister this instance from the manager.
  */
 void Instance::Impl::deregister_() {
+    mpi_helper_.assert_is_root();
     // Make sure we record this even if profiling is disabled, so that we
     // always have register, connect and deregister at least.
     profiler_->set_level("all");
@@ -476,6 +479,7 @@ void Instance::Impl::deregister_() {
 }
 
 void Instance::Impl::setup_checkpointing_() {
+    mpi_helper_.assert_is_root();
     auto checkpoint_info = manager_->get_checkpoint_info();
 
     auto elapsed_time = std::get<0>(checkpoint_info);
@@ -507,6 +511,7 @@ void Instance::Impl::setup_checkpointing_() {
 }
 
 void Instance::Impl::setup_profiling_() {
+    mpi_helper_.assert_is_root();
     std::string profile_level_str("all");
     try {
         profile_level_str = settings_manager_.get_setting(
@@ -532,6 +537,7 @@ void Instance::Impl::setup_profiling_() {
 }
 
 void Instance::Impl::setup_receive_timeout_() {
+    mpi_helper_.assert_is_root();
     double timeout;
     try {
         timeout = settings_manager_.get_setting(
@@ -743,6 +749,7 @@ std::string Instance::Impl::extract_manager_location_(
  * operator, not libmuscle::Port, which has more.
  */
 std::vector<::ymmsl::Port> Instance::Impl::list_declared_ports_() const {
+    mpi_helper_.assert_is_root();
     std::vector<::ymmsl::Port> result;
     if (!declared_ports_.is_set()) return result;
     for (auto const & oper_ports : declared_ports_.get()) {
@@ -766,6 +773,7 @@ void Instance::Impl::check_port_(
         std::string const & port_name, Optional<int> slot,
         bool is_send, bool allow_slot_out_of_range)
 {
+    mpi_helper_.assert_is_root();
     if (!port_manager_->port_exists(port_name)) {
         std::ostringstream oss;
         oss << "Port '" << port_name << "' does not exist on '";
@@ -820,6 +828,7 @@ void Instance::Impl::check_port_(
 
 /* Handle received settings on pre-received muscle_settings_in. */
 void Instance::Impl::handle_receive_settings_() {
+    mpi_helper_.assert_is_root();
     Reference port_ref("muscle_settings_in");
     auto msg = f_init_cache_.at(port_ref);
     f_init_cache_.erase(port_ref);
@@ -847,6 +856,7 @@ void Instance::Impl::handle_receive_settings_() {
  * @return true iff no ports were closed.
  */
 bool Instance::Impl::pre_receive_() {
+    mpi_helper_.assert_is_root();
     communicator_state_ = communicator_->get_state();
     ProfileEvent sw_event(ProfileEventType::shutdown_wait, ProfileTimestamp());
 
@@ -901,6 +911,7 @@ Optional<double> Instance::Impl::f_init_max_timestamp_() {
 void Instance::Impl::save_snapshot_(
         Optional<Message> message, bool final,
         Optional<double> f_init_max_timestamp) {
+    mpi_helper_.assert_is_root();
     CommunicatorState communicator_state;
     if (final) {
         assert(communicator_state_.is_set());
@@ -963,6 +974,7 @@ void Instance::Impl::set_remote_log_level_() {
  * @param message The message to apply the overlay from.
  */
 void Instance::Impl::apply_overlay_(Message const & message) {
+    mpi_helper_.assert_is_root();
     if (settings_manager_.overlay.empty())
         if (message.has_settings())
             settings_manager_.overlay = message.settings();
@@ -977,6 +989,7 @@ void Instance::Impl::check_compatibility_(
         std::string const & port_name,
         Optional<Settings> const & overlay)
 {
+    mpi_helper_.assert_is_root();
     if (!overlay.is_set())
         return;
     if (settings_manager_.overlay != overlay.get()) {

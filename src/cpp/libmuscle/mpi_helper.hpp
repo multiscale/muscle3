@@ -109,6 +109,9 @@ class MPIHelper {
         /* Return true if we're the root or only process. */
         bool is_root() const;
 
+        /* Assert that this is the root process. */
+        void assert_is_root() const;
+
         /* Broadcast a settings object. */
         void bcast_settings(::ymmsl::Settings & settings);
 

@@ -240,9 +240,9 @@ class Instance {
          * sit around waiting forever for a message that this instance was
          * supposed to send.
          *
-         * MPI-based components may either call this function in all
-         * processes, or only in the root process (as passed to the
-         * constructor).
+         * MPI-based components should call this function in all processes
+         * but calling it only in the root process (as passed to the
+         * constructor) will work.
          *
          * @param message An error message describing the problem.
          */
@@ -251,6 +251,10 @@ class Instance {
         /** List settings by name.
          *
          * This function returns a list of names of the available settings.
+         *
+         * MPI-based components may call this function at any time
+         * within the reuse loop, in any or all processes, simultaneously or
+         * not.
          *
          * @return A list of setting names.
          */
@@ -361,11 +365,11 @@ class Instance {
          * can pass a 'slot' argument when sending or receiving. It's like the
          * port is a vector of slots on which you can send or receive messages.
          *
-         * MPI-based components may call this function only in the
-         * root process.
-         *
          * This function returns True if the given port is a vector port, and
          * False if it is a scalar port.
+         *
+         * MPI-based components may call this function only in the
+         * root process.
          *
          * @param port The port to check this property of.
          */
@@ -419,7 +423,9 @@ class Instance {
          *
          * MPI-based components may call this function either in all
          * processes, or only in the root process. In both cases, the message
-         * given by the root process will be sent, the others ignored.
+         * given by the root process will be sent, the others ignored. You may want to
+         * do a gather operation first to collect all the information that is to be sent
+         * in the root process.
          *
          * @param port_name The port on which this message is to be sent.
          * @param message The message to be sent.

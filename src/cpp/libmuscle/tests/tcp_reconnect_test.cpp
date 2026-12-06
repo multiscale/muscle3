@@ -32,6 +32,7 @@ void inject_fault(int socket_fd);
 #include <libmuscle/logging.cpp>
 #include <libmuscle/mark.cpp>
 #include <libmuscle/mcp/data_pack.cpp>
+#include <libmuscle/mpi_helper.cpp>
 #include <libmuscle/mmp_client.cpp>
 #include <libmuscle/mpp_client.cpp>
 #include <libmuscle/mpp_message.cpp>

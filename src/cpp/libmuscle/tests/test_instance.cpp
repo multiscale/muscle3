@@ -18,6 +18,7 @@
 #include <libmuscle/mcp/data_pack.cpp>
 #include <libmuscle/message.cpp>
 #include <libmuscle/milestone.cpp>
+#include <libmuscle/mpi_helper.cpp>
 #include <libmuscle/port.cpp>
 #include <libmuscle/timestamp.cpp>
 

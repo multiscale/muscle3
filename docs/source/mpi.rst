@@ -8,14 +8,14 @@ HPC applications use MPI for communication, either directly or through a
 library.
 
 Chances are, therefore, that you will run into a submodel that uses MPI and that
-you want to connect to MUSCLE3. MUSCLE3 supports this (only in C++ and
-Fortran for now), but as always with MPI, some extra care needs to be taken
-because things run in parallel.
+you want to connect to MUSCLE3. MUSCLE3 supports this, but as always with MPI,
+some extra care needs to be taken because things run in parallel.
 
-MPI follows the Single-Program Multiple Data paradigm, which means that there
-are many copies of your program running simultaneously doing the same thing,
-except that some of the data they're processing are different for each copy, and
-every once in a while the copies communicate.
+MPI (almost always) follows the Single-Program Multiple Data paradigm. This
+means that there are many copies of your program running simultaneously, doing
+the same thing to different pieces of the data. Usually the data are related,
+so every once in a while the copies need to communicate to implement the
+interactions.
 
 MUSCLE-enabled MPI codes also work like this: each MPI process makes an Instance,
 each process runs through the reuse loop, and each process calls the send and
@@ -23,39 +23,57 @@ receive functions at the same time. Two exceptions are that configuring ports
 may only be done in the root process, and getting settings can be done anytime
 and anywhere.
 
-This section shows how to use MUSCLE3 with MPI from C++ and Fortran, based on
-the same reaction-diffusion model given in the C++ and Fortran sections, but now
-with a reaction model that uses MPI. It will help if you've read the Python
-tutorial and the C++ or Fortran section first, and some experience with MPI or
-having browsed through a tutorial will help.
+This section shows how to use MUSCLE3 with MPI from Python, C++ and Fortran,
+based on the same reaction-diffusion model we saw before, but now with a
+reaction model that uses MPI. It will help if you've read the Python tutorial,
+the part on distributed execution, and the C++ or Fortran section (if relevant)
+first, and some experience with MPI or having browsed through a tutorial will
+help.
 
 `The source code for the example in this section is here
-<https://github.com/multiscale/muscle3/tree/master/docs/source/examples/cpp>`_.
-You can also go to ``docs/source/examples/cpp`` in the source directory (that's
-easiest, and has some handy scripts and a Makefile), or copy-paste the code from
-here. For Fortran, there is also `an online version
-<https://github.com/multiscale/muscle3/tree/master/docs/source/examples/fortran>`_
-and a version in your local source tree at ``docs/source/examples/fortran``.
+<https://github.com/multiscale/muscle3/tree/master/docs/source/examples>`_, in
+the `python/`, `cpp/` and `fortran/` subdirectories respectively.  You can also
+go to ``docs/source/examples`` in the source directory (that's easiest, and
+has some handy scripts and a Makefile), or copy-paste the code from here.
+
 
 Building and running the examples
 ---------------------------------
 
-If you've built libmuscle and the examples with an MPI library and compiler
-installed, then you already have the MPI examples ready to go. Refer to the C++
-section for how to do this if you have not already done so.
+If you've done the Python tutorial then you will have a copy of the examples
+and a virtual environment all set up, and you can use that to run the MPI
+example as well provided that you have OpenMPI or MPICH installed on your
+system. The easiest way to do that is through the package manager (e.g.
+``apt install libopenmpi40`` on Ubuntu 26.04, or ``brew install open-mpi`` on
+macOS). If you can't do that, then you can also activate the virtual
+environment in ``python/build/venv`` and use ``pip install openmpi`` to get a
+suitable MPI library for use in Python only.
 
-You can then run the examples in the same way as for C++, but using a yMMSL
-file that specifies the MPI implementation of the reaction model. Note that
-there's both a C++ and a Fortran implementation of the reaction model:
+For C++ and Fortran, your existing installation from those respective tutorials
+will already have MPI support if you had an MPI library available when you
+compiled libmuscle and the examples. Some package managers ship separate
+development packages, which you will then also need to be able to compile and
+link against the installed library. For example, on Debian-based operating
+systems like Ubuntu, you need ``libopenmpi-dev`` installed for OpenMPI to be
+detected and used.
+
+If you did not have an MPI implementation installed, then you'll have to
+install one and rebuild both libmuscle and the examples.
+
+Once set up, the examples can be run in the same way before, but using a yMMSL
+file that specifies the MPI implementation of the reaction model. These are
+available in Python, C++, and Fortran.
+
 
 .. code-block:: bash
 
   . python/build/venv/bin/activate
+  YMMSL_PATH=. muscle_manager --start-all rd_python_mpi.ymmsl rd_settings.ymmsl rd_resources_mpi.ymmsl
   YMMSL_PATH=. muscle_manager --start-all rd_cpp_mpi.ymmsl rd_settings.ymmsl rd_resources_mpi.ymmsl
   YMMSL_PATH=. muscle_manager --start-all rd_fortran_mpi.ymmsl rd_settings.ymmsl rd_resources_mpi.ymmsl
 
 
-Note that activating the virtual environment is needed to make the
+As before, you need to activate the virtual environment to make the
 ``muscle_manager`` command available.
 
 Note that these examples are compiled with slightly different options compared
@@ -63,17 +81,39 @@ to the non-MPI examples, and you should use those as well when compiling your
 own MPI-based submodels. See the :ref:`Installing` section for details.
 
 The ``resources`` definitions for MPI models are a bit different from those of
-single- or multithreaded models. See :external+ymmsl:ref:`the yMMSL documentation on resources
-<resources>`
-for how to do that.
+single- or multithreaded models. The ``rd_resources_mpi.ymmsl`` file has this:
+
+.. code-block:: yaml
+    :caption: Extract from ``docs/source/examples/rd_resources_mpi.ymmsl``
+
+    resources:
+      reaction_diffusion.macro:
+        threads: 1
+      reaction_diffusion.micro:
+        mpi_processes: 2
+
+
+The macro model is the same single-threaded implementation from the previous
+tutorials, and it is still given one thread. For the MPI-enabled micro model,
+we specify that we want to use two MPI processes (or ranks). MUSCLE3 will then
+allocate two cores instead of one, and start a process on each one.
+
+Some other options are available for specifying MPI resources, for which we refer to
+:external+ymmsl:ref:`the yMMSL documentation on resources <resources>`.
 
 
 MPI Reaction model
 ------------------
 
-Here are the C++ and Fortran versions of the reaction model:
+Here is the MPI version of the reaction model in Python, C++ and Fortran:
 
 .. tabs::
+
+    .. group-tab:: Python
+
+        .. literalinclude:: examples/python/reaction_mpi.py
+          :caption: ``docs/source/examples/python/reaction_mpi.py``
+          :language: python
 
     .. group-tab:: C++
 
@@ -89,12 +129,24 @@ Here are the C++ and Fortran versions of the reaction model:
 
 
 We'll go through them top to bottom, one piece at a time, focusing on the
-differences with the plain C++ and Fortran versions.
+differences with the non-MPI versions.
 
-Headers and modules
-```````````````````
+Imports
+```````
 
 .. tabs::
+
+    .. group-tab:: Python
+
+        .. code-block:: python
+            :caption: Python
+
+            from mpi4py import MPI
+
+
+        To use MPI in Python, we need the MPI bindings provided by ``mpi4py``.
+        While there are other MPI packages for Python, ``mpi4py`` is by far the
+        most widely used one, and the only one that MUSCLE3 currently supports.
 
     .. group-tab:: C++
 
@@ -124,8 +176,20 @@ Headers and modules
         In Fortran, we use the ``mpi`` module to be able to make MPI calls, and
         ``libmuscle_mpi`` to get the MPI-enabled version of the MUSCLE3 API.
 
+Choosing a root rank
+````````````````````
 
 .. tabs::
+
+    .. group-tab:: Python
+
+        .. code-block:: python
+            :caption: Python
+
+            def reaction() -> None:
+                ROOT_RANK = 0
+                rank = MPI.COMM_WORLD.Get_rank()
+                num_ranks = MPI.COMM_WORLD.Get_size()
 
     .. group-tab:: C++
 
@@ -154,12 +218,22 @@ In MPI, all parallel processes are equal, but from time to time something must
 be done from, to, or in only one of the processes, and so one process needs to
 be declared special. This is called the root process, and it's usually the one
 with rank zero. That's what we do here as well, and then we ask MPI for the rank
-of the current process, and the total number of processes.
+of the current process, and the total number of processes, for later use.
 
 Creating an Instance
 ````````````````````
 
 .. tabs::
+
+    .. group-tab:: Python
+
+        .. code-block:: python
+            :caption: Python
+
+            instance = Instance({
+                    Operator.F_INIT: ['initial_state'],     # 1D Grid
+                    Operator.O_F: ['final_state']},         # 1D Grid
+                    communicator=MPI.COMM_WORLD, root=ROOT_RANK)
 
     .. group-tab:: C++
 
@@ -185,16 +259,33 @@ Creating an Instance
 
 When MUSCLE3 is used in MPI mode, the Instance constructor takes two extra
 arguments: an MPI communicator, and the rank of the root process. These default
-to MPI_COMM_WORLD and 0, respectively. MUSCLE3 will create a copy of the given
-communicator for internal use; the one you pass must contain all processes in
-your submodel. MUSCLE3 will do all communication with other submodels from the
-process with the given root rank, and that process is special when sending and
-receiving as described below.
+to MPI_COMM_WORLD and 0, respectively.
+
+For Python only: if the communicator and root rank are omitted, then you have
+to pass ``mpi=True`` instead to tell libmuscle that this is an MPI program, as
+there is no separate MPI version of libmuscle in Python that has this knowledge
+baked in.
+
+MUSCLE3 will create a copy of the given communicator for internal use; the one
+you pass must contain all processes in your submodel. MUSCLE3 will do all
+communication with other submodels from the process with the given root rank,
+and that process is special when sending and receiving as described below.
 
 Reuse loop and settings
 ```````````````````````
 
 .. tabs::
+
+    .. group-tab:: Python
+
+        .. code-block:: python
+            :caption: Python
+
+            while instance.reuse_instance():
+                # F_INIT
+                t_max = instance.get_setting('t_max', 'float')
+                dt = instance.get_setting('dt', 'float')
+                k = instance.get_setting('k', 'float')
 
     .. group-tab:: C++
 
@@ -233,6 +324,17 @@ Distributed state
 
 .. tabs::
 
+    .. group-tab:: Python
+
+        .. code-block:: python
+            :caption: Python
+
+            U = np.zeros([0], dtype=np.double)
+            U_all = np.zeros([0], dtype=np.double)
+            U_size = np.zeros([1], dtype=np.int64)
+            t_cur = 0.0
+            t_end = 0.0
+
     .. group-tab:: C++
 
         .. code-block:: cpp
@@ -264,9 +366,16 @@ current run.
 Receiving messages
 ``````````````````
 
-Next, it's time time to receive the initial state:
+Next, it's time to receive the initial state:
 
 .. tabs::
+
+    .. group-tab:: Python
+
+        .. code-block:: python
+            :caption: Python
+
+            msg = instance.receive('initial_state')
 
     .. group-tab:: C++
 
@@ -310,6 +419,21 @@ it needs to be broadcast to all processes, or distributed somehow. You'll have
 to do that part yourself.
 
 .. tabs::
+
+    .. group-tab:: Python
+
+        .. code-block:: python
+            :caption: Python
+
+            if rank == ROOT_RANK:
+                U_all = msg.data.array.copy()
+                t_cur = msg.timestamp
+                t_end = t_cur + t_max
+
+                U_size[0] = len(U_all) // num_ranks
+                if U_size[0] * num_ranks != len(U_all):
+                    instance.error_shutdown("State does not divide evenly")
+                    raise RuntimeError("State does not divide evenly")
 
     .. group-tab:: C++
 
@@ -362,12 +486,24 @@ Here, we start in the root process only by unpacking the received list into
 size of the per-process portion of the state, and check that it divides evenly.
 If it doesn't, we tell MUSCLE that we've encountered an error (you can do this
 either from the root process, or from all processes simultaneously), and raise
-an exception. This example comples configured with a 100-cell long grid and two
+an exception. This example is configured with a 100-cell long grid and two
 MPI processes, so it'll work well.
 
 Next, we distribute the received information among the processes:
 
 .. tabs::
+
+    .. group-tab:: Python
+
+        .. code-block:: python
+            :caption: Python
+
+            MPI.COMM_WORLD.Bcast(U_size)
+            U = np.zeros([U_size[0]])
+
+            MPI.COMM_WORLD.Scatter(U_all, U, ROOT_RANK)
+            t_cur = MPI.COMM_WORLD.bcast(t_cur, ROOT_RANK)
+            t_end = MPI.COMM_WORLD.bcast(t_end, ROOT_RANK)
 
     .. group-tab:: C++
 
@@ -412,9 +548,23 @@ communication. We could of course if this were e.g. the diffusion model, and we
 needed to send data to the neighbours. That's not MUSCLE-related though, so we
 refer to an MPI tutorial for more information on how to do that.
 
+Sending messages
+````````````````
+
 Finally, once we're done iterating, we need to send out the final state:
 
 .. tabs::
+
+    .. group-tab:: Python
+
+        .. code-block:: python
+            :caption: Python
+
+            # O_F
+            U_all_list = MPI.COMM_WORLD.gather(U)
+            if rank == ROOT_RANK:
+                U_all = np.concat(cast(list, U_all_list))
+                instance.send('final_state', Message(t_cur, data=Grid(U_all, ['x'])))
 
     .. group-tab:: C++
 
@@ -464,9 +614,11 @@ use a gather operation in all processes to collect the data from the local ``U``
 variables into the root's ``U_all``. Then, we convert it into a ``Data`` object
 and send it as before, but only in the root process.
 
+MPI Initialisation
+``````````````````
 
-MPI requires initialisation and finalisation, which for C++ we do in the main
-function:
+MPI requires initialisation and finalisation. In Python with ``mpi4py``, this
+is done automatically. For C++ we do in the main function:
 
 .. code-block:: cpp
 
@@ -478,11 +630,31 @@ function:
     }
 
 
-In the Fortran version of the example, it's in the main program.
+In the Fortran version of the example, it's in the main program with the rest
+of the code.
 
 Note that ``MPI_Init()`` must have been called before a MUSCLE ``Instance`` is
 created, since the ``Instance`` constructor will make MPI calls. The ordering of
 ``MPI_Finalize()`` is less strict, but for symmetry we free the ``Instance``
-first in the Fortran version. In C++, this is done automatically at the end of
-the ``reaction()`` function.
+first in the Fortran version. In C++, the ``Instance`` object is freed
+automatically at the end of the ``reaction()`` function.
 
+
+Using MPI in your own code
+--------------------------
+
+In Python, MPI support is included in the ``libmuscle`` library, but it needs
+additional dependencies to be used. If you install MUSCLE3 with ``pip install
+muscle3[mpi]`` then you'll get those automatically. You can use the same name
+in your package dependencies too. You will also need an MPI library compatible
+with ``mpi4py`` installed on your system.
+
+In C++ and Fortran, you need to build ``libmuscle`` with MPI support, which
+will happen automatically if you have an MPI library with development headers
+installed when compiling. You will then get two additional libraries named
+``libmuscle_mpi`` and ``libmuscle_mpi_fortran`` which contain MPI support.
+
+To use them, you need to compile with ``-DMUSCLE_ENABLE_MPI`` added to your
+compiler flags, and then link against the MPI version of the library. If you
+use pkg-config to get the flags, use ``libmuscle_mpi`` as the package name
+instead of ``libmuscle`` to get the right flags automatically.

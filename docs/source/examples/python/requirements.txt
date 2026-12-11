@@ -1,4 +1,5 @@
 matplotlib>=3,<4
+mpi4py>=4,<5
 numpy>=1.22
 sobol_seq==0.2.0
 ymmsl>=0.18.0,<0.19

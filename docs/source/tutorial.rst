@@ -38,7 +38,7 @@ environment, and then running the file ``reaction_diffusion.py``:
 .. code-block:: bash
 
   examples/python$ . build/venv/bin/activate
-  exmaples/python$ python3 reaction_diffusion.py
+  examples/python$ python3 reaction_diffusion.py
 
 
 Our first example is a reaction-diffusion model on a 1D grid. The model is configured so

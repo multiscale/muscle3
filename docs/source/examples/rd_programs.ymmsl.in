@@ -1,3 +1,4 @@
+# This is a template, edit here if needed
 ymmsl_version: v0.2
 
 programs:
@@ -12,6 +13,19 @@ programs:
     description: Reaction model implemented in Python
     executable: python
     args: MUSCLE3_EXAMPLES/python/reaction.py
+
+  reaction_python_mpi:
+    ports:
+      f_init: initial_state
+      o_f: final_state
+    supported_settings:
+      t_max: float  Time point at which to end the simulation
+      dt: float     Time step size
+      k: float      Reaction coefficient
+    description: Reaction model implemented in Python with MPI
+    executable: python
+    args: MUSCLE3_EXAMPLES/python/reaction_mpi.py
+    execution_model: EXECUTION_MODEL
 
   reaction_cpp:
     ports:

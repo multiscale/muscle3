@@ -55,8 +55,8 @@ void mpi_micro(int argc, char * argv[]) {
         }
 
         if (instance.should_init()) {
+            auto msg = instance.receive("f_i");
             if (rank == 0) {
-                auto msg = instance.receive("f_i");
                 t_cur = msg.timestamp();
                 i = msg.data().as<int>();
                 t_stop = t_cur + t_max;

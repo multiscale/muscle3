@@ -100,7 +100,11 @@ fortran_mpi: base
 	$(MAKE) -C fortran mpi
 
 %.ymmsl: %.ymmsl.in
-	sed -e "s^MUSCLE3_EXAMPLES^$(shell pwd)^g" $^ | sed -e "s^MUSCLE3_HOME^${MUSCLE3_HOME}^g" | sed -e "s^EXECUTION_MODEL^${MPI_EXECUTION_MODEL}^g" >$@
+	sed -e "s^MUSCLE3_EXAMPLES^$(shell pwd)^g" $^ | \
+	    sed -e "s^MUSCLE3_HOME^${MUSCLE3_HOME}^g" | \
+	    sed -e "s^EXECUTION_MODEL^${MPI_EXECUTION_MODEL}^g" | \
+	    sed -e "s^# This is a template.*^# This is a generated file, edit the .ymmsl.in template instead^" \
+	    >$@
 	echo "Converted $^ into $@"
 	cat $@
 

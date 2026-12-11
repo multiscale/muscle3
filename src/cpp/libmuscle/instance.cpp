@@ -193,6 +193,9 @@ Instance::Impl::Impl(
             !!(flags_ & InstanceFlags::USES_CHECKPOINT_API),
             mpi_helper_.is_root()
             ));
+
+    Error error;
+
     if (mpi_helper_.is_root()) {
         manager_.reset(
                 new MMPClient(instance_name_, extract_manager_location_(argc, argv)));
@@ -215,15 +218,26 @@ Instance::Impl::Impl(
         trigger_manager_.reset(new TriggerManager());
 
         register_();
-        connect_();
-        // Note: setup_checkpointing_() needs to have the ports initialized
-        // so it comes after connect_()
-        setup_checkpointing_();
+        try {
+            connect_();
+            // Note: setup_checkpointing_() needs to have the ports initialized
+            // so it comes after connect_()
+            setup_checkpointing_();
+            // profiling needs settings, so comes after register_()
+            setup_profiling_();
+            setup_receive_timeout_();
+        }
+        catch (std::exception const & exc) {
+            error = exc;
+        }
+
+        // logging needs settings, so comes after register_()
         set_local_log_level_();
         set_remote_log_level_();
-        setup_profiling_();
-        setup_receive_timeout_();
     }
+
+    shutdown_and_throw_if_error_(error);
+
     mpi_helper_.bcast_settings(settings_manager_.base);
 }
 
@@ -286,9 +300,7 @@ bool Instance::Impl::reuse_instance() {
         }
     }
     mpi_helper_.barrier();
-
-    mpi_helper_.bcast_error(error);
-    error.throw_if_error();
+    shutdown_and_throw_if_error_(error);
 
     mpi_helper_.bcast_reuse_state(do_reuse, do_resume_, do_init_);
     mpi_helper_.bcast_settings(settings_manager_.overlay);

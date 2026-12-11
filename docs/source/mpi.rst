@@ -42,23 +42,27 @@ Building and running the examples
 
 If you've done the Python tutorial then you will have a copy of the examples
 and a virtual environment all set up, and you can use that to run the MPI
-example as well.
+example as well provided that you have OpenMPI or MPICH installed on your
+system. The easiest way to do that is through the package manager (e.g.
+``apt install libopenmpi40`` on Ubuntu 26.04, or ``brew install open-mpi`` on
+macOS). If you can't do that, then you can also activate the virtual
+environment in ``python/build/venv`` and use ``pip install openmpi`` to get a
+suitable MPI library for use in Python only.
 
 For C++ and Fortran, your existing installation from those respective tutorials
 will already have MPI support if you had an MPI library available when you
 compiled libmuscle and the examples. Some package managers ship separate
 development packages, which you will then also need to be able to compile and
-link against the installed library.  For example, on Debian-based operating
+link against the installed library. For example, on Debian-based operating
 systems like Ubuntu, you need ``libopenmpi-dev`` installed for OpenMPI to be
 detected and used.
 
 If you did not have an MPI implementation installed, then you'll have to
 install one and rebuild both libmuscle and the examples.
 
-
 Once set up, the examples can be run in the same way before, but using a yMMSL
-file that specifies the MPI implementation of the reaction model. Note that one
-is available in Python, C++, and Fortran.
+file that specifies the MPI implementation of the reaction model. These are
+available in Python, C++, and Fortran.
 
 
 .. code-block:: bash
@@ -635,3 +639,22 @@ created, since the ``Instance`` constructor will make MPI calls. The ordering of
 first in the Fortran version. In C++, the ``Instance`` object is freed
 automatically at the end of the ``reaction()`` function.
 
+
+Using MPI in your own code
+--------------------------
+
+In Python, MPI support is included in the ``libmuscle`` library, but it needs
+additional dependencies to be used. If you install MUSCLE3 with ``pip install
+muscle3[mpi]`` then you'll get those automatically. You can use the same name
+in your package dependencies too. You will also need an MPI library compatible
+with ``mpi4py`` installed on your system.
+
+In C++ and Fortran, you need to build ``libmuscle`` with MPI support, which
+will happen automatically if you have an MPI library with development headers
+installed when compiling. You will then get two additional libraries named
+``libmuscle_mpi`` and ``libmuscle_mpi_fortran`` which contain MPI support.
+
+To use them, you need to compile with ``-DMUSCLE_ENABLE_MPI`` added to your
+compiler flags, and then link against the MPI version of the library. If you
+use pkg-config to get the flags, use ``libmuscle_mpi`` as the package name
+instead of ``libmuscle`` to get the right flags automatically.

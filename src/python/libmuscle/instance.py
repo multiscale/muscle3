@@ -227,28 +227,24 @@ class Instance:
 
             try:
                 self._connect()
+                # Note: self._setup_checkpointing() needs to have the ports initialized
+                # so it comes after self._connect()
+                self._setup_checkpointing()
+                # profiling needs settings, so comes after _register()
+                self._setup_profiling()
+                self._setup_receive_timeout()
+
             except Exception as e:
                 # This can happen when peers are not started in time in a pytest
                 # context. In that case we still want to run more test cases without
                 # threads lingering around, so we need to clean up (see below).
                 error = e
 
-            if not error:
-                # Note: self._setup_checkpointing() needs to have the ports initialized
-                # so it comes after self._connect()
-                self._setup_checkpointing()
-                # profiling needs settings, so comes after register_()
-                self._setup_profiling()
-                self._setup_receive_timeout()
-
-        # logging needs settings, so comes after register_()
+        # logging needs settings, so comes after _register()
         self._set_local_log_level()
         self._set_remote_log_level()
 
-        error = self._mpi_helper.bcast_error(error)
-        if error:
-            self.__shutdown()
-            raise error
+        self._shutdown_and_throw_if_error(error)
 
         self._settings_manager.base = self._mpi_helper.bcast_settings(
             self._settings_manager.base
@@ -350,9 +346,7 @@ class Instance:
 
         self._mpi_helper.barrier()
 
-        error = self._mpi_helper.bcast_error(error)
-        if error is not None:
-            raise error
+        self._shutdown_and_throw_if_error(error)
 
         do_reuse, self._do_resume, self._do_init = self._mpi_helper.bcast_reuse_state(
             do_reuse, self._do_resume, self._do_init

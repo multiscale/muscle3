@@ -41,6 +41,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["tox"]
+mpi = ["mpi4py"]
 
 [project.urls]
 homepage = "https://github.com/multiscale/muscle3"

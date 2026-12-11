@@ -102,11 +102,7 @@ bool MPIHelper::is_root() const {
 
 
 void MPIHelper::assert_is_root() const {
-#ifdef MUSCLE_ENABLE_MPI
-    int rank;
-    MPI_Comm_rank(comm_, &rank);
-    assert(rank == root_);
-#endif
+    assert(is_root());
 }
 
 

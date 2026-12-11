@@ -123,6 +123,7 @@ clean:
 .PHONY: test_python
 test_python: base
 	. python/build/venv/bin/activate && DONTPLOT=1 YMMSL_PATH=. muscle_manager --start-all rd_python.ymmsl rd_settings.ymmsl rd_resources.ymmsl
+	. python/build/venv/bin/activate && DONTPLOT=1 YMMSL_PATH=. muscle_manager --start-all rd_python_mpi.ymmsl rd_settings.ymmsl rd_resources_mpi.ymmsl
 	. python/build/venv/bin/activate && DONTPLOT=1 YMMSL_PATH=. muscle_manager --start-all rd_checkpoints_python.ymmsl rd_settings.ymmsl rd_resources.ymmsl
 	# test restarting
 	. python/build/venv/bin/activate && DONTPLOT=1 YMMSL_PATH=. muscle_manager --start-all rd_checkpoints_python.ymmsl rd_settings.ymmsl rd_resources.ymmsl \

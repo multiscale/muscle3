@@ -41,6 +41,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["tox"]
+mpi = ["mpi4py"]
 
 [project.urls]
 homepage = "https://github.com/multiscale/muscle3"
@@ -81,6 +82,8 @@ addopts = "-s"
 filterwarnings = [
     # raise an error when there are unhandled exceptions in a worker thread
     "error::pytest.PytestUnhandledThreadExceptionWarning",
+    # ignore warnings about mpi4py being loaded (by another test, so not relevant)
+    "ignore:The mpi4py module is loaded:UserWarning",
 ]
 
 [tool.mypy]

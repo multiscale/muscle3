@@ -52,13 +52,14 @@ class APIGuard:
     successfully, and that we are moving on to the next phase.
     """
 
-    def __init__(self, uses_checkpointing: bool) -> None:
+    def __init__(self, uses_checkpointing: bool, is_root: bool) -> None:
         """Create an APIGuard.
 
         This starts the tracker in the phase BEFORE_FIRST_REUSE_INSTANCE.
         """
         self._phase = APIPhase.BEFORE_FIRST_REUSE_INSTANCE
         self._uses_checkpointing = uses_checkpointing
+        self._is_root = is_root
 
     def _generic_error_messages(self, verify_phase: str) -> None:
         if self._phase in (
@@ -139,13 +140,15 @@ class APIGuard:
         Args:
             resuming: Whether we're resuming or not.
         """
-        if resuming:
+        if resuming and self._is_root:
             self._phase = APIPhase.BEFORE_LOAD_SNAPSHOT
         else:
             self._phase = APIPhase.BEFORE_SHOULD_INIT
 
     def verify_load_snapshot(self) -> None:
         """Check load_snapshot()"""
+        if not self._is_root:
+            raise RuntimeError("load_snapshot may only be called from the root process")
         if self._phase != APIPhase.BEFORE_LOAD_SNAPSHOT:
             raise RuntimeError(
                 "Please check that we are resuming by calling resuming()"
@@ -180,11 +183,13 @@ class APIGuard:
         Args:
             should_save: Whether we should save or not.
         """
-        if should_save:
+        if should_save and self._is_root:
             self._phase = APIPhase.BEFORE_SAVE_SNAPSHOT
 
     def verify_save_snapshot(self) -> None:
         """Check save_snapshot()"""
+        if not self._is_root:
+            raise RuntimeError("save_snapshot may only be called from the root process")
         if self._phase != APIPhase.BEFORE_SAVE_SNAPSHOT:
             self._generic_error_messages("save_snapshot")
             raise RuntimeError()  # should be unreachable
@@ -205,13 +210,17 @@ class APIGuard:
         Args:
             should_save: Whether we should save or not.
         """
-        if should_save:
+        if should_save and self._is_root:
             self._phase = APIPhase.BEFORE_SAVE_FINAL_SNAPSHOT
         else:
             self._phase = APIPhase.BEFORE_REUSE_INSTANCE
 
     def verify_save_final_snapshot(self) -> None:
         """Check should_save_final_snapshot()"""
+        if not self._is_root:
+            raise RuntimeError(
+                "save_final_snapshot may only be called from the root process"
+            )
         if self._phase != APIPhase.BEFORE_SAVE_FINAL_SNAPSHOT:
             self._generic_error_messages("save_final_snapshot")
             raise RuntimeError()  # should be unreachable

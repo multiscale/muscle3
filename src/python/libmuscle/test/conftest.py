@@ -33,9 +33,19 @@ def message2() -> Message:
     return Message(0.0, None, {"test": 17}, Settings())
 
 
+@pytest.fixture(params=[False, True])
+def is_root(request) -> bool:
+    return request.param
+
+
 @pytest.fixture
-def guard() -> APIGuard:
-    return APIGuard(True)
+def guard(is_root: bool) -> APIGuard:
+    return APIGuard(True, is_root)
+
+
+@pytest.fixture
+def root_guard() -> APIGuard:
+    return APIGuard(True, True)
 
 
 @pytest.fixture

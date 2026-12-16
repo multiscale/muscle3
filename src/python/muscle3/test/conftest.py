@@ -73,8 +73,8 @@ def run_manager_with_actors(
         actors: A dictionary of lists containing details for each actor:
             ``{"instance_name": ("language", "details", ...)}``.
 
-            Language can be ``"python"``, ``"cpp"``, ``"mpi_cpp"`` or ``"fortran"``.
-            Details differ per language.
+            Language can be ``"python"``, ``"mpipython"``, ``"cpp"``, ``"mpicpp"`` or
+            ``"fortran"``. Details differ per language.
 
             For python actors, details is a callable which is executed
             in a ``multiprocessing.Process``. Additional positional arguments can be
@@ -98,6 +98,8 @@ def run_manager_with_actors(
     ymmsl_doc = ymmsl.load_as(ymmsl.v0_2.Configuration, ymmsl_text)
     for model in ymmsl_doc.models.values():
         resolve_timelines(model)
+
+    it_dir = Path(__file__).parents[4] / "integration_test"
     build_dir = Path(__file__).parents[4] / "build"
     cpp_build_dir = build_dir / "cpp" / "libmuscle" / "tests"
     fortran_build_dir = build_dir / "fortran" / "libmuscle" / "tests"
@@ -127,6 +129,19 @@ def run_manager_with_actors(
                 proc.start()
                 python_processes.append(proc)
                 continue
+            elif language == "mpipython":
+                assert len(args) > 0, "must provide at least number of mpi instances"
+                executable = "mpirun"
+                out_file = tmpdir / f"mpi_{instance_name}.log"
+                args = (
+                    "-np",
+                    args[0],
+                    mpirun_outfile_arg(),
+                    str(out_file),
+                    sys.executable,
+                    str(it_dir / actor),
+                    *args[1:],
+                )
             elif language == "cpp":
                 executable = cpp_build_dir / actor
             elif language == "mpicpp":

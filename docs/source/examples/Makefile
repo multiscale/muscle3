@@ -100,7 +100,11 @@ fortran_mpi: base
 	$(MAKE) -C fortran mpi
 
 %.ymmsl: %.ymmsl.in
-	sed -e "s^MUSCLE3_EXAMPLES^$(shell pwd)^g" $^ | sed -e "s^MUSCLE3_HOME^${MUSCLE3_HOME}^g" | sed -e "s^EXECUTION_MODEL^${MPI_EXECUTION_MODEL}^g" >$@
+	sed -e "s^MUSCLE3_EXAMPLES^$(shell pwd)^g" $^ | \
+	    sed -e "s^MUSCLE3_HOME^${MUSCLE3_HOME}^g" | \
+	    sed -e "s^EXECUTION_MODEL^${MPI_EXECUTION_MODEL}^g" | \
+	    sed -e "s^# This is a template.*^# This is a generated file, edit the .ymmsl.in template instead^" \
+	    >$@
 	echo "Converted $^ into $@"
 	cat $@
 
@@ -123,6 +127,7 @@ clean:
 .PHONY: test_python
 test_python: base
 	. python/build/venv/bin/activate && DONTPLOT=1 YMMSL_PATH=. muscle_manager --start-all rd_python.ymmsl rd_settings.ymmsl rd_resources.ymmsl
+	. python/build/venv/bin/activate && DONTPLOT=1 YMMSL_PATH=. muscle_manager --start-all rd_python_mpi.ymmsl rd_settings.ymmsl rd_resources_mpi.ymmsl
 	. python/build/venv/bin/activate && DONTPLOT=1 YMMSL_PATH=. muscle_manager --start-all rd_checkpoints_python.ymmsl rd_settings.ymmsl rd_resources.ymmsl
 	# test restarting
 	. python/build/venv/bin/activate && DONTPLOT=1 YMMSL_PATH=. muscle_manager --start-all rd_checkpoints_python.ymmsl rd_settings.ymmsl rd_resources.ymmsl \
